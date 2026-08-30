@@ -1,0 +1,272 @@
+-- MICKEY SCRIPTS | Fluxo PVP Hub (Desbloqueado)
+local Rayfield = nil
+for t = 1, 5 do
+	local ok, res = pcall(function() return loadstring(game:HttpGet('https://sirius.menu/rayfield'))() end)
+	if ok and res then Rayfield = res break end
+	task.wait(1)
+end
+if not Rayfield then return end
+
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local HttpService = game:GetService("HttpService")
+local RunService = game:GetService("RunService")
+local Camera = workspace.CurrentCamera
+local Workspace = workspace
+
+-- Bypass do sistema de tiers e chaves
+local KeyAprovada = true
+local TierAtual = 3
+local TierNomes = {[1]="Basic (2h)", [2]="Plus (5h)", [3]="Premium (24h)"}
+
+local function Pode(minTier) return true end
+
+local CFG_ARQ = "Mickey3TiersCfg.json"
+local Config = {
+	Aimbot=false, Fov=150, TargetPart="Head", WallCheck=true, Triggerbot=false, MiraVisivel=true,
+	AimSuave=true, Smoothness=0.25, PredicaoRolamento=true,
+	Line=false, Box=false, Name=false, Health=false, Skeleton=false, LineOrigin="Topo",
+	WalkSpeed=16, EspDist=600, CorVis="0,255,0", CorInv="255,0,0", CorFov="255,0,50",
+	SuperPulo=false, AlturaPulo=50, Fly=false, FlySpeed=50, InfJump=false, Noclip=false,
+}
+
+local function SalvarCfg() if writefile then pcall(function() writefile(CFG_ARQ, HttpService:JSONEncode(Config)) end) end end
+local function RestaurarCfg()
+	if not isfile or not readfile or not isfile(CFG_ARQ) then return end
+	local ok, d = pcall(function() return HttpService:JSONDecode(readfile(CFG_ARQ)) end)
+	if ok and d then for k,v in pairs(d) do Config[k] = v end end
+end
+RestaurarCfg()
+
+local RayParams = RaycastParams.new()
+RayParams.FilterType = Enum.RaycastFilterType.Exclude
+RayParams.IgnoreWater = true
+local VisCache = {}
+
+local function EstaVisivel(part, pKey)
+	local agora = os.clock()
+	local c = VisCache[pKey]
+	if c and (agora - c.tempo) < 0.1 then return c.visivel end
+	if not part then return false end
+	local char = LocalPlayer.Character
+	local head = char and char:FindFirstChild("Head")
+	if not head then return false end
+
+	RayParams.FilterDescendantsInstances = {char, part.Parent}
+	local res = Workspace:Raycast(head.Position, (part.Position - head.Position), RayParams)
+	local vis = not res
+	VisCache[pKey] = {visivel=vis, tempo=os.clock()}
+	return vis
+end
+
+local Desenhos = {}
+local function Novo(t) local d = Drawing.new(t) d.Visible = false return d end
+
+local function GetD(p, ch)
+	local pd = Desenhos[p] or {}
+	Desenhos[p] = pd
+	if not pd[ch] then
+		if ch == "Box" then pd.Box = {Novo("Line"), Novo("Line"), Novo("Line"), Novo("Line")}
+		elseif ch == "Line" then pd.Line = Novo("Line")
+		elseif ch == "Text" then pd.Text = Novo("Text")
+		elseif ch == "Square" then pd.Square = Novo("Square")
+		elseif ch == "Skeleton" then pd.Skeleton = Novo("Line") end
+	end
+	return pd[ch]
+end
+
+local function HideAll(pd)
+	if not pd then return end
+	pcall(function()
+		if pd.Line then pd.Line.Visible=false end
+		if pd.Text then pd.Text.Visible=false end
+		if pd.Square then pd.Square.Visible=false end
+		if pd.Skeleton then pd.Skeleton.Visible=false end
+		if pd.Box then for _,l in ipairs(pd.Box) do l.Visible=false end end
+	end)
+end
+
+local function DestroyAll(pd)
+	if not pd then return end
+	pcall(function()
+		if pd.Line then pd.Line:Remove() end
+		if pd.Text then pd.Text:Remove() end
+		if pd.Square then pd.Square:Remove() end
+		if pd.Skeleton then pd.Skeleton:Remove() end
+		if pd.Box then for _,l in ipairs(pd.Box) do l:Remove() end end
+	end)
+end
+
+local function CorDeStr(s)
+	local r,g,b = string.match(s or "", "(%d+),(%d+),(%d+)")
+	return Color3.fromRGB(tonumber(r) or 255, tonumber(g) or 255, tonumber(b) or 255)
+end
+
+local FovCirc = Drawing.new("Circle")
+FovCirc.Color = CorDeStr(Config.CorFov)
+FovCirc.Thickness = 2
+FovCirc.NumSides = 64
+FovCirc.Radius = Config.Fov
+FovCirc.Filled = false
+FovCirc.Visible = false
+
+local function GetAlvo()
+	local melhor, melhorD = nil, Config.Fov
+	local centroTela = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+	
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LocalPlayer and p.Character then
+			local part = p.Character:FindFirstChild(Config.TargetPart)
+			local hum = p.Character:FindFirstChildOfClass("Humanoid")
+			if part and hum and hum.Health > 0 then
+				if not (Config.WallCheck and not EstaVisivel(part, p.Name)) then
+					local pos, vis = Camera:WorldToViewportPoint(part.Position)
+					if vis then
+						local d = (Vector2.new(pos.X, pos.Y) - centroTela).Magnitude
+						if d < melhorD then melhorD = d; melhor = p end
+					end
+				end
+			end
+		end
+	end
+	return melhor
+end
+
+-- AIMBOT
+RunService.RenderStepped:Connect(function()
+	pcall(function()
+		local centroTela = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+		FovCirc.Radius = Config.Fov
+		FovCirc.Color = CorDeStr(Config.CorFov)
+		FovCirc.Position = centroTela
+		FovCirc.Visible = (Config.Aimbot or Config.MiraVisivel)
+	end)
+
+	if Config.Aimbot then
+		local alvo = GetAlvo()
+		if alvo and alvo.Character then
+			local part = alvo.Character:FindFirstChild(Config.TargetPart)
+			local root = alvo.Character:FindFirstChild("HumanoidRootPart")
+			if part and root then
+				local targetPos = part.Position
+				
+				if Config.PredicaoRolamento then
+					local vel = root.AssemblyLinearVelocity
+					targetPos = targetPos + (vel * 0.08)
+				end
+				
+				local targetCF = CFrame.lookAt(Camera.CFrame.Position, targetPos)
+				
+				if Config.AimSuave then
+					Camera.CFrame = Camera.CFrame:Lerp(targetCF, Config.Smoothness)
+				else
+					Camera.CFrame = targetCF
+				end
+			end
+		end
+	end
+end)
+
+-- ESP & MOVIMENTO
+RunService.Heartbeat:Connect(function()
+	for p, pd in pairs(Desenhos) do
+		if not p or not p.Parent then DestroyAll(pd); Desenhos[p] = nil end
+	end
+	local anyESP = Config.Line or Config.Box or Config.Name or Config.Health or Config.Skeleton
+	if not anyESP then return end
+
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LocalPlayer and p.Character then
+			local hum = p.Character:FindFirstChildOfClass("Humanoid")
+			local root = p.Character:FindFirstChild("HumanoidRootPart")
+			local head = p.Character:FindFirstChild("Head")
+			
+			if hum and root and head and hum.Health > 0 then
+				local pd = Desenhos[p] or {}
+				Desenhos[p] = pd
+				local pos, vis = Camera:WorldToViewportPoint(root.Position)
+				local dist3d = (root.Position - Camera.CFrame.Position).Magnitude
+				
+				if not vis or dist3d > Config.EspDist then
+					HideAll(pd)
+				else
+					local visivel = EstaVisivel(head, p.Name)
+					local cor = CorDeStr(visivel and Config.CorVis or Config.CorInv)
+					local topL = Camera:WorldToViewportPoint(root.Position + Vector3.new(-3,3,0))
+					local botR = Camera:WorldToViewportPoint(root.Position + Vector3.new(3,-4,0))
+					local boxW = math.abs(botR.X - topL.X)
+					local boxH = math.abs(topL.Y - botR.Y)
+					
+					if Config.Box then
+						local b = GetD(p, "Box")
+						local l, r, t, bb = topL.X, topL.X + boxW, topL.Y, topL.Y + boxH
+						b[1].From=Vector2.new(l,t); b[1].To=Vector2.new(r,t); b[1].Color=cor; b[1].Thickness=1.5; b[1].Visible=true
+						b[2].From=Vector2.new(l,bb); b[2].To=Vector2.new(r,bb); b[2].Color=cor; b[2].Thickness=1.5; b[2].Visible=true
+						b[3].From=Vector2.new(l,t); b[3].To=Vector2.new(l,bb); b[3].Color=cor; b[3].Thickness=1.5; b[3].Visible=true
+						b[4].From=Vector2.new(r,t); b[4].To=Vector2.new(r,bb); b[4].Color=cor; b[4].Thickness=1.5; b[4].Visible=true
+					else local b = GetD(p, "Box") for _,l in ipairs(b) do l.Visible=false end end
+					
+					if Config.Line then
+						local ln = GetD(p, "Line")
+						ln.Color = cor; ln.Thickness = 1.5
+						local ox, oy = Camera.ViewportSize.X / 2, 0
+						if Config.LineOrigin == "Baixo" then oy = Camera.ViewportSize.Y
+						elseif Config.LineOrigin == "Meio" then oy = Camera.ViewportSize.Y / 2 end
+						ln.From = Vector2.new(ox, oy); ln.To = Vector2.new(pos.X, pos.Y); ln.Visible = true
+					else GetD(p, "Line").Visible = false end
+					
+					if Config.Name then
+						local n = GetD(p, "Text")
+						n.Text = p.Name .. " [" .. math.floor(dist3d) .. "m]"
+						n.Size = 14; n.Color = cor; n.Center = true; n.Outline = true
+						n.Position = Vector2.new(pos.X, topL.Y - 18); n.Visible = true
+					else GetD(p, "Text").Visible = false end
+					
+					if Config.Health then
+						local hb = GetD(p, "Square")
+						local pct = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
+						hb.Size = Vector2.new(3, boxH * pct)
+						hb.Position = Vector2.new(topL.X - 6, topL.Y + (boxH * (1 - pct)))
+						hb.Filled = true; hb.Color = Color3.fromRGB(math.floor((1-pct)*255), math.floor(pct*255), 0)
+						hb.Visible = true
+					else GetD(p, "Square").Visible = false end
+					
+					if Config.Skeleton then
+						local sk = GetD(p, "Skeleton")
+						local hp = Camera:WorldToViewportPoint(head.Position)
+						local rp = Camera:WorldToViewportPoint(root.Position)
+						sk.From = Vector2.new(hp.X, hp.Y); sk.To = Vector2.new(rp.X, rp.Y)
+						sk.Color = cor; sk.Thickness = 1.5; sk.Visible = true
+					else GetD(p, "Skeleton").Visible = false end
+				end
+			else HideAll(Desenhos[p]) end
+		end
+	end
+end)
+
+-- INTERFACE RAYFIELD
+local Window = Rayfield:CreateWindow({
+	Name = "MICKEY SCRIPTS | Fluxo PVP Hub",
+	LoadingTitle = "MICKEY SCRIPTS",
+	LoadingSubtitle = "Aimbot Adaptado 3ª Pessoa",
+	ConfigurationSaving = { Enabled = false },
+	Discord = { Enabled = false },
+	KeySystem = false
+})
+
+local CT = Window:CreateTab("Combate", 4483362458)
+CT:CreateToggle({Name="Aimbot", CurrentValue=Config.Aimbot, Flag="Aim", Callback=function(v) Config.Aimbot=v SalvarCfg() end})
+CT:CreateToggle({Name="Predição de Rolamento", CurrentValue=Config.PredicaoRolamento, Flag="PR", Callback=function(v) Config.PredicaoRolamento=v SalvarCfg() end})
+CT:CreateToggle({Name="Mira Suave 3ª Pessoa", CurrentValue=Config.AimSuave, Flag="AS", Callback=function(v) Config.AimSuave=v SalvarCfg() end})
+CT:CreateSlider({Name="FOV", Range={50,500}, Increment=10, Suffix=" px", CurrentValue=Config.Fov, Flag="Fov", Callback=function(v) Config.Fov=v SalvarCfg() end})
+CT:CreateDropdown({Name="Parte do Corpo", Options={"Head","HumanoidRootPart","UpperTorso"}, CurrentOption=Config.TargetPart, Flag="TP", Callback=function(v) Config.TargetPart=v SalvarCfg() end})
+CT:CreateToggle({Name="Wall Check", CurrentValue=Config.WallCheck, Flag="WC", Callback=function(v) Config.WallCheck=v SalvarCfg() end})
+
+local VT = Window:CreateTab("Visual", 4483362458)
+VT:CreateToggle({Name="ESP Box", CurrentValue=Config.Box, Flag="Box", Callback=function(v) Config.Box=v SalvarCfg() end})
+VT:CreateToggle({Name="ESP Line / Tracer", CurrentValue=Config.Line, Flag="Line", Callback=function(v) Config.Line=v SalvarCfg() end})
+VT:CreateDropdown({Name="Origem da Linha", Options={"Topo","Meio","Baixo"}, CurrentOption=Config.LineOrigin, Flag="LO", Callback=function(v) Config.LineOrigin=v SalvarCfg() end})
+VT:CreateToggle({Name="ESP Nome + Distância", CurrentValue=Config.Name, Flag="Name", Callback=function(v) Config.Name=v SalvarCfg() end})
+VT:CreateToggle({Name="ESP Barra de Vida", CurrentValue=Config.Health, Flag="Health", Callback=function(v) Config.Health=v SalvarCfg() end})
+VT:CreateToggle({Name="ESP Skeleton", CurrentValue=Config.Skeleton, Flag="Sk", Callback=function(v) Config.Skeleton=v SalvarCfg() end})
+# PvP-fluxo-
